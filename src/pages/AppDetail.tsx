@@ -155,30 +155,7 @@ export default function AppDetail() {
         );
       }
 
-      let expiresAt: string | null = null;
-      if (purchaseType === 'monthly') {
-        const next = new Date();
-        next.setMonth(next.getMonth() + 1);
-        expiresAt = next.toISOString();
-      }
-
-      const { error: upsertError } = await supabase
-        .from('app_purchases')
-        .upsert(
-          {
-            user_id: user.id,
-            app_id: appId,
-            purchase_type: purchaseType,
-            status: 'active',
-            paid_at: new Date().toISOString(),
-            expires_at: expiresAt,
-            provider: method,
-            proof_status: 'verified',
-          } as any,
-          { onConflict: 'user_id,app_id' },
-        );
-
-      if (upsertError) throw upsertError;
+      // Access is granted server-side after the payment is verified.
       queryClient.invalidateQueries({ queryKey: ['app-purchases', user.id] });
       toast.success('Payment successful!');
 

@@ -12,7 +12,11 @@ type PiAuthBody = {
   accessToken?: string;
 };
 
-const ADMIN_USERNAMES = new Set(["wain2020"]);
+function randomPassword() {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -58,23 +62,24 @@ Deno.serve(async (req) => {
 
   try {
     const body = (await req.json()) as PiAuthBody;
-    let piUid = body.piUid?.trim();
-    let username = body.username?.trim();
-
-    // If an accessToken is supplied (OAuth implicit-flow callback),
-    // validate with Pi and derive uid/username server-side.
-    if (body.accessToken?.trim()) {
-      const verified = await verifyPiAccessToken(body.accessToken.trim());
-      piUid = verified.uid;
-      username = verified.username;
+    const token = body.accessToken?.trim();
+    if (!token || token.length > 4096) {
+      return jsonResponse({ error: "Missing Pi access token" }, 401);
     }
 
-    if (!piUid || !username) {
-      return jsonResponse({ error: "Missing piUid or username" }, 400);
+    // Identity always comes from Pi's server, never from the request body.
+    let piUid: string;
+    let username: string;
+    try {
+      const verified = await verifyPiAccessToken(token);
+      piUid = verified.uid;
+      username = verified.username;
+    } catch (_e) {
+      return jsonResponse({ error: "Invalid Pi access token" }, 401);
     }
 
     const email = `${piUid}@pi.user`;
-    const password = `openapp_pi_auth_${piUid}`;
+    const password = randomPassword(); // rotated on every verified sign-in
 
     let page = 1;
     let existingUser: any = null;
@@ -137,19 +142,6 @@ Deno.serve(async (req) => {
       targetUserId = createdUser.user.id;
     }
 
-    if (ADMIN_USERNAMES.has(username.toLowerCase())) {
-      const { error: roleError } = await supabase
-        .from("user_roles")
-        .upsert(
-          { user_id: targetUserId, role: "admin" },
-          { onConflict: "user_id,role", ignoreDuplicates: true }
-        );
-
-      if (roleError) {
-        throw roleError;
-      }
-    }
-
     return jsonResponse({
       success: true,
       email,
@@ -160,6 +152,6 @@ Deno.serve(async (req) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
     console.error("pi-auth error:", message);
-    return jsonResponse({ error: message }, 500);
+    return jsonResponse({ error: "Pi sign-in failed" }, 500);
   }
 });

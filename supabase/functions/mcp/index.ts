@@ -33,7 +33,10 @@ var list_apps_default = defineTool({
     let query = anonClient().from("apps").select(
       "id, name, tagline, description, logo_url, website_url, category_id, tags, is_featured, is_popular, average_rating, ratings_count, views_count, pricing_model, price_amount, developer_name, created_at"
     ).eq("status", "approved").order("views_count", { ascending: false }).limit(limit);
-    if (search) query = query.or(`name.ilike.%${search}%,tagline.ilike.%${search}%`);
+    if (search) {
+      const term = search.replace(/[^\p{L}\p{N}\s\-_']/gu, " ").trim().slice(0, 100);
+      if (term) query = query.or(`name.ilike.%${term}%,tagline.ilike.%${term}%`);
+    }
     if (category_id) query = query.eq("category_id", category_id);
     if (featured !== void 0) query = query.eq("is_featured", featured);
     if (popular !== void 0) query = query.eq("is_popular", popular);

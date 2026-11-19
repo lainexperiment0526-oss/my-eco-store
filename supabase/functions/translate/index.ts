@@ -1,3 +1,4 @@
+import { createClient } from "npm:@supabase/supabase-js@2";
 // Translate batches of strings using Lovable AI Gateway
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -19,8 +20,24 @@ const LANG_NAMES: Record<string, string> = {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
+  const json = (b: unknown, status = 200) =>
+    new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+
+  // Require a signed-in user so the paid translation service can't be used anonymously
+  const authHeader = req.headers.get("Authorization") ?? "";
+  if (!authHeader.startsWith("Bearer ")) return json({ error: "Unauthorized" }, 401);
+  const userClient = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
+    global: { headers: { Authorization: authHeader } },
+  });
+  const { data: claims, error: claimsError } = await userClient.auth.getClaims(authHeader.slice(7));
+  if (claimsError || !claims?.claims?.sub) return json({ error: "Unauthorized" }, 401);
+
   try {
     const { texts, target } = await req.json();
+    if (Array.isArray(texts) && (texts.length > 200 || texts.some((t: unknown) => typeof t !== "string" || t.length > 2000))) {
+      return json({ error: "Too much text" }, 400);
+    }
+    if (target && target !== "en" && !LANG_NAMES[target]) return json({ error: "Unsupported language" }, 400);
     if (!Array.isArray(texts) || !target || target === "en") {
       return new Response(JSON.stringify({ translations: texts || [] }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },

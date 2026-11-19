@@ -39,7 +39,8 @@ export function MediaUpload({ value, mediaType, onUpload, onClear }: MediaUpload
     setIsUploading(true);
     try {
       const ext = file.name.split('.').pop() || 'bin';
-      const fileName = `ads/${Date.now()}-${Math.random().toString(36).substring(7)}.${ext}`;
+      const { data: { user: uploader } } = await supabase.auth.getUser();
+      const fileName = `${uploader?.id}/ads/${Date.now()}-${Math.random().toString(36).substring(7)}.${ext}`;
 
       const { error: uploadError } = await supabase.storage
         .from('app-assets')

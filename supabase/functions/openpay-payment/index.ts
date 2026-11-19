@@ -1,5 +1,17 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
+import { grantForPayment, resolvePrice } from "../_shared/paymentGrants.ts";
+
+const ALLOWED_HOSTS = new Set(["open-app.store", "www.open-app.store", "openappstore.lovable.app", "localhost"]);
+function safeReturnUrl(v: unknown): string | null {
+  if (typeof v !== "string" || v.length > 2048) return null;
+  try {
+    const u = new URL(v);
+    const ok = ALLOWED_HOSTS.has(u.hostname) || u.hostname.includes("f9efc6f5-6bca-4965-96b2-dea3d7bcccc8");
+    if (!ok || (u.protocol !== "https:" && u.hostname !== "localhost")) return null;
+    return u.toString();
+  } catch { return null; }
+}
 
 const OPENPAY_BASE =
   Deno.env.get("OPENPAY_BASE_URL") ||
@@ -50,16 +62,22 @@ Deno.serve(async (req) => {
   try {
     // ---------- Create a PayButton checkout charge ----------
     if (action === "create-charge" || action === "create-invoice") {
+      let price: number;
+      try {
+        price = await resolvePrice(supabase, userId!, metadata ?? {});
+      } catch {
+        return json({ error: "Invalid purchase" }, 400);
+      }
       const res = await fetch(`${OPENPAY_BASE}/charges`, {
         method: "POST",
         headers: partnerHeaders,
         body: JSON.stringify({
-          amount: Number(amount),
+          amount: price,
           currency: "OUSD",
           description: memo || "OpenApp purchase",
           reference: reference || `openapp_${userId?.slice(0, 8)}_${Date.now()}`,
-          success_url: successUrl || null,
-          cancel_url: cancelUrl || null,
+          success_url: safeReturnUrl(successUrl),
+          cancel_url: safeReturnUrl(cancelUrl),
         }),
       });
       const data = await res.json();
@@ -71,11 +89,11 @@ Deno.serve(async (req) => {
       await supabase.from("pi_payments").insert({
         user_id: userId,
         payment_id: data.id,
-        amount: Number(amount),
+        amount: price,
         memo: memo || "",
         status: "pending",
         provider: "openpay",
-        metadata: { ...metadata, openpay_charge: data },
+        metadata: { type: metadata?.type, app_id: metadata?.app_id, draft_id: metadata?.draft_id, service_id: metadata?.service_id, purchase_type: metadata?.purchase_type, openpay_charge_id: data.id },
       });
 
       return json({
@@ -104,29 +122,22 @@ Deno.serve(async (req) => {
 
       const { data: payment } = await supabase
         .from("pi_payments")
-        .select("id, status, amount, metadata")
+        .select("id, status, amount, metadata, user_id")
         .eq("payment_id", id)
+        .eq("user_id", userId)
+        .eq("provider", "openpay")
         .maybeSingle();
+      if (!payment) return json({ error: "Payment not found" }, 404);
 
-      const meta = (payment?.metadata as Record<string, unknown>) || {};
-      const totalAmount = Number(payment?.amount || data.amount || 0);
-
-      if (payment && payment.status !== "completed") {
-        await supabase.from("pi_payments").update({ status: "completed" }).eq("id", payment.id);
-
-        if (
-          (meta.type === "app_purchase" || meta.type === "app_subscription_renewal") &&
-          meta.app_id &&
-          meta.developer_id
-        ) {
-          await supabase.from("developer_earnings").insert({
-            developer_id: meta.developer_id,
-            app_id: meta.app_id,
-            payment_id: payment.id,
-            total_amount: totalAmount,
-            developer_share: totalAmount * 0.7,
-            platform_fee: totalAmount * 0.3,
-          });
+      if (payment.status !== "completed") {
+        // Atomically claim the transition so grants run once.
+        const { data: claimed } = await supabase.from("pi_payments")
+          .update({ status: "completed" })
+          .eq("id", payment.id).neq("status", "completed")
+          .select("id").maybeSingle();
+        if (claimed) {
+          const paid = Number(data.amount ?? payment.amount ?? 0);
+          await grantForPayment(supabase, userId!, (payment.metadata as any) || {}, paid, payment.id, "openpay", String(id));
         }
       }
 
@@ -135,6 +146,9 @@ Deno.serve(async (req) => {
 
     // ---------- Cancel a charge ----------
     if (action === "cancel-charge") {
+      const { data: own } = await supabase.from("pi_payments").select("id")
+        .eq("payment_id", String(chargeId ?? "")).eq("user_id", userId).maybeSingle();
+      if (!own) return json({ error: "Payment not found" }, 404);
       const res = await fetch(`${OPENPAY_BASE}/charges/${chargeId}/cancel`, {
         method: "POST",
         headers: partnerHeaders,

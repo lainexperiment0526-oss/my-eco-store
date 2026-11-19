@@ -55,7 +55,8 @@ export function SubscribeServiceList({ appId, developerId }: Props) {
         });
       }
 
-      const { error } = await supabase.from('service_subscriptions').insert({
+      // Paid subscriptions are created server-side after payment verification.
+      const { error } = trialSecs === 0 ? { error: null } : await supabase.from('service_subscriptions').insert({
         service_id: picked.id,
         subscriber_id: user.id,
         developer_id: developerId,

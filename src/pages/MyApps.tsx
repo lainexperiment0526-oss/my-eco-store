@@ -117,7 +117,8 @@ export default function MyApps() {
 
   const uploadFile = async (file: File, folder: string): Promise<string> => {
     const fileExt = file.name.split('.').pop();
-    const fileName = `${folder}/${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`;
+    const { data: { user: uploader } } = await supabase.auth.getUser();
+    const fileName = `${uploader?.id}/${folder}/${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`;
     
     const { error } = await supabase.storage.from('app-assets').upload(fileName, file);
     if (error) throw error;

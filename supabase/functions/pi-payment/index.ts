@@ -1,159 +1,100 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { grantForPayment, resolvePrice, getUserId } from "../_shared/paymentGrants.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
-
 const PI_API_BASE = "https://api.minepi.com";
+const json = (b: unknown, status = 200) =>
+  new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
 Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   const piApiKey = Deno.env.get("PI_API_KEY");
-  if (!piApiKey) {
-    return new Response(JSON.stringify({ error: "PI_API_KEY not configured" }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  }
-
+  if (!piApiKey) return json({ error: "Payments are not configured" }, 500);
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-  const supabase = createClient(supabaseUrl, supabaseServiceKey);
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
+  const supabase = createClient(supabaseUrl, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+
+  const user = await getUserId(req, supabaseUrl, anonKey, createClient);
+  if (!user) return json({ error: "Unauthorized" }, 401);
+  const userId = user.id;
+  const piUid = (user.email ?? "").toLowerCase().endsWith("@pi.user") ? user.email!.split("@")[0] : null;
+
+  const piHeaders = { Authorization: `Key ${piApiKey}`, "Content-Type": "application/json" };
 
   try {
-    const body = await req.json();
-    const { action, paymentId, txid, userId, amount, memo, metadata } = body;
+    const body = await req.json().catch(() => ({}));
+    const { action, paymentId, txid } = body ?? {};
+    if (typeof paymentId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(paymentId)) {
+      return json({ error: "Invalid paymentId" }, 400);
+    }
+
+    // Authoritative payment details from Pi (amount, metadata, payer)
+    const pRes = await fetch(`${PI_API_BASE}/v2/payments/${paymentId}`, { headers: piHeaders });
+    if (!pRes.ok) return json({ error: "Payment not found" }, 404);
+    const payment = await pRes.json();
+    if (!piUid || String(payment.user_uid) !== piUid) return json({ error: "Forbidden" }, 403);
+    const meta = (payment.metadata ?? {}) as Record<string, any>;
+    const paidAmount = Number(payment.amount);
 
     if (action === "approve") {
-      // Approve a payment on Pi server
-      const res = await fetch(`${PI_API_BASE}/v2/payments/${paymentId}/approve`, {
-        method: "POST",
-        headers: {
-          Authorization: `Key ${piApiKey}`,
-          "Content-Type": "application/json",
-        },
-      });
-      const data = await res.json();
-      console.log("Payment approved:", data);
+      const price = await resolvePrice(supabase, userId, meta).catch(() => null);
+      if (price === null || !(paidAmount + 1e-9 >= price)) return json({ error: "Invalid payment" }, 400);
 
-      // Track payment in database
-      if (userId) {
+      const res = await fetch(`${PI_API_BASE}/v2/payments/${paymentId}/approve`, { method: "POST", headers: piHeaders });
+      if (!res.ok) return json({ error: "Approval failed" }, 502);
+
+      const { data: existing } = await supabase.from("pi_payments").select("id").eq("payment_id", paymentId).maybeSingle();
+      if (!existing) {
         await supabase.from("pi_payments").insert({
-          user_id: userId,
-          payment_id: paymentId,
-          amount: amount || 0,
-          memo: memo || "",
-          status: "approved",
-          metadata: metadata || {},
+          user_id: userId, payment_id: paymentId, amount: paidAmount,
+          memo: String(payment.memo ?? ""), status: "approved", metadata: meta,
         });
       }
-
-      return new Response(JSON.stringify({ success: true, data }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return json({ success: true });
     }
 
     if (action === "complete") {
-      // Complete a payment on Pi server
+      if (typeof txid !== "string" || txid.length < 4 || txid.length > 256) return json({ error: "Invalid txid" }, 400);
+
+      const { data: existing } = await supabase.from("pi_payments")
+        .select("id,status,user_id").eq("payment_id", paymentId).maybeSingle();
+      if (existing && existing.user_id !== userId) return json({ error: "Forbidden" }, 403);
+      if (existing?.status === "completed") return json({ success: true });
+
       const res = await fetch(`${PI_API_BASE}/v2/payments/${paymentId}/complete`, {
-        method: "POST",
-        headers: {
-          Authorization: `Key ${piApiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ txid }),
+        method: "POST", headers: piHeaders, body: JSON.stringify({ txid }),
       });
-      const data = await res.json();
-      console.log("Payment completed:", data);
+      const done = await res.json().catch(() => ({}));
+      if (!res.ok || !done?.status?.developer_completed) return json({ error: "Completion failed" }, 502);
 
-      // Ensure payment record exists and is marked completed.
-      let paymentRecordId: string | null = null;
-      const { data: existingPayment } = await supabase
-        .from("pi_payments")
-        .select("id")
-        .eq("payment_id", paymentId)
-        .maybeSingle();
-
-      if (existingPayment?.id) {
-        paymentRecordId = existingPayment.id;
-        await supabase
-          .from("pi_payments")
-          .update({ status: "completed", txid, amount: amount || 0, memo: memo || "", metadata: metadata || {} })
-          .eq("payment_id", paymentId);
-      } else if (userId) {
-        const { data: inserted } = await supabase
-          .from("pi_payments")
-          .insert({
-            user_id: userId,
-            payment_id: paymentId,
-            txid: txid || null,
-            amount: amount || 0,
-            memo: memo || "",
-            status: "completed",
-            metadata: metadata || {},
-          })
-          .select("id")
-          .single();
-        paymentRecordId = inserted?.id || null;
+      let recordId = existing?.id ?? null;
+      if (recordId) {
+        await supabase.from("pi_payments").update({ status: "completed", txid, amount: paidAmount }).eq("id", recordId);
+      } else {
+        const { data: ins } = await supabase.from("pi_payments").insert({
+          user_id: userId, payment_id: paymentId, txid, amount: paidAmount,
+          memo: String(payment.memo ?? ""), status: "completed", metadata: meta,
+        }).select("id").single();
+        recordId = ins?.id ?? null;
       }
 
-      // If this is an app listing payment, update draft status
-      if (metadata?.type === "app_listing" && metadata?.draft_id) {
-        await supabase
-          .from("app_drafts")
-          .update({ payment_status: "paid", payment_id: paymentId })
-          .eq("id", metadata.draft_id);
-      }
-
-      // If this is an app purchase payment, record developer earnings (70/30 split)
-      if ((metadata?.type === "app_purchase" || metadata?.type === "app_subscription_renewal") && metadata?.app_id && metadata?.developer_id) {
-        const totalAmount = amount || 0;
-        const developerShare = totalAmount * 0.7;
-        const platformFee = totalAmount * 0.3;
-
-        await supabase.from("developer_earnings").insert({
-          developer_id: metadata.developer_id,
-          app_id: metadata.app_id,
-          payment_id: paymentRecordId,
-          total_amount: totalAmount,
-          developer_share: developerShare,
-          platform_fee: platformFee,
-        });
-      }
-
-      return new Response(JSON.stringify({ success: true, data }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      await grantForPayment(supabase, userId, meta, paidAmount, recordId, "pi", paymentId);
+      return json({ success: true });
     }
 
     if (action === "cancel") {
-      // Update payment status
-      if (paymentId) {
-        await supabase
-          .from("pi_payments")
-          .update({ status: "cancelled" })
-          .eq("payment_id", paymentId);
-      }
-
-      return new Response(JSON.stringify({ success: true }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      await supabase.from("pi_payments").update({ status: "cancelled" })
+        .eq("payment_id", paymentId).eq("user_id", userId).neq("status", "completed");
+      return json({ success: true });
     }
 
-    return new Response(JSON.stringify({ error: "Invalid action" }), {
-      status: 400,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  } catch (err: unknown) {
-    console.error("Pi payment error:", err);
-    return new Response(JSON.stringify({ error: err instanceof Error ? err.message : "Unknown error" }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return json({ error: "Invalid action" }, 400);
+  } catch (err) {
+    console.error("Pi payment error:", err instanceof Error ? err.message : err);
+    return json({ error: "Payment processing failed" }, 500);
   }
 });

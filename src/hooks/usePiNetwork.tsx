@@ -108,6 +108,16 @@ const playPiAd = createPiAdPlayer(async () => {
   return loaded ? window.Pi : null;
 });
 
+async function piPaymentHeaders(): Promise<Record<string, string>> {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  return {
+    'Content-Type': 'application/json',
+    apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
 export function PiProvider({ children }: { children: ReactNode }) {
   const [piUser, setPiUser] = useState<PiUser | null>(null);
   const [isPiReady, setIsPiReady] = useState(false);
@@ -138,7 +148,7 @@ export function PiProvider({ children }: { children: ReactNode }) {
       const baseUrl = import.meta.env.VITE_SUPABASE_URL;
       await fetch(`${baseUrl}/functions/v1/pi-payment`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await piPaymentHeaders(),
         body: JSON.stringify({ action: 'complete', paymentId: payment.identifier, txid: payment.transaction?.txid }),
       });
     } catch (err) {
@@ -190,8 +200,6 @@ export function PiProvider({ children }: { children: ReactNode }) {
     if (!window.Pi) throw new Error('Pi SDK not available');
 
     const baseUrl = import.meta.env.VITE_SUPABASE_URL;
-    const { data: authData } = await supabase.auth.getUser();
-    const userId = authData.user?.id ?? null;
     const enrichedMetadata = {
       ...(metadata || {}),
       buyer_pi_username: piUser?.username || null,
@@ -206,9 +214,9 @@ export function PiProvider({ children }: { children: ReactNode }) {
             try {
               await fetch(`${baseUrl}/functions/v1/pi-payment`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'approve', paymentId, userId, amount, memo, metadata: enrichedMetadata }),
-              });
+                headers: await piPaymentHeaders(),
+                body: JSON.stringify({ action: 'approve', paymentId }),
+              }).then((r) => { if (!r.ok) throw new Error('Approval rejected'); });
               callbacks?.onPaymentApproved?.();
             } catch (err) {
               console.error('Approval failed:', err);
@@ -218,9 +226,9 @@ export function PiProvider({ children }: { children: ReactNode }) {
             try {
               await fetch(`${baseUrl}/functions/v1/pi-payment`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'complete', paymentId, txid, userId, amount, memo, metadata: enrichedMetadata }),
-              });
+                headers: await piPaymentHeaders(),
+                body: JSON.stringify({ action: 'complete', paymentId, txid }),
+              }).then((r) => { if (!r.ok) throw new Error('Payment could not be verified'); });
               callbacks?.onPaymentCompleted?.();
               resolve();
             } catch (err) {
@@ -230,11 +238,11 @@ export function PiProvider({ children }: { children: ReactNode }) {
           },
           onCancel: (paymentId: string) => {
             console.log('Payment cancelled:', paymentId);
-            fetch(`${baseUrl}/functions/v1/pi-payment`, {
+            piPaymentHeaders().then((headers) => fetch(`${baseUrl}/functions/v1/pi-payment`, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: 'cancel', paymentId, userId }),
-            }).catch(console.error);
+              headers,
+              body: JSON.stringify({ action: 'cancel', paymentId }),
+            })).catch(console.error);
             callbacks?.onPaymentCancelled?.();
             reject(new Error('Payment cancelled'));
           },

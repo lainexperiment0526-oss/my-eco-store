@@ -104,21 +104,7 @@ export default function AppPurchases() {
         purchase_type: 'monthly',
       });
 
-      const base = item.expires_at && new Date(item.expires_at).getTime() > Date.now() ? new Date(item.expires_at) : new Date();
-      const next = new Date(base);
-      next.setMonth(next.getMonth() + 1);
-
-      const { error } = await supabase
-        .from('app_purchases')
-        .update({
-          status: 'active',
-          paid_at: new Date().toISOString(),
-          expires_at: next.toISOString(),
-        })
-        .eq('id', item.id)
-        .eq('user_id', user.id);
-      if (error) throw error;
-
+      // Renewal is applied server-side after the payment is verified.
       toast.success('Subscription renewed');
       queryClient.invalidateQueries({ queryKey: ['app-purchases', user.id] });
     } catch (error: any) {

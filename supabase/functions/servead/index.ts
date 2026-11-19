@@ -68,6 +68,12 @@ Deno.serve(async (req) => {
     }
 
     if (req.method === "POST") {
+      if (!apiKeyRecord) {
+        return new Response(JSON.stringify({ error: "API key required" }), {
+          status: 401,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
       const body = await req.json();
       const { event, ad_id } = body;
 
@@ -86,7 +92,14 @@ Deno.serve(async (req) => {
         });
       }
 
-      console.log("Track: " + event + " for " + ad_id);
+      const { data: activeCampaign } = await supabase
+        .from("ad_campaigns").select("id").eq("id", String(ad_id)).eq("status", "active").maybeSingle();
+      if (!activeCampaign) {
+        return new Response(JSON.stringify({ error: "Unknown campaign" }), {
+          status: 404,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
 
       const { error: eventError } = await supabase
         .from("ad_campaign_events")

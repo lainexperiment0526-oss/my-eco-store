@@ -35,7 +35,11 @@ export default defineTool({
       .order("views_count", { ascending: false })
       .limit(limit);
 
-    if (search) query = query.or(`name.ilike.%${search}%,tagline.ilike.%${search}%`);
+    if (search) {
+      // Strip PostgREST filter syntax so search text can't add filters
+      const term = search.replace(/[^\p{L}\p{N}\s\-_']/gu, " ").trim().slice(0, 100);
+      if (term) query = query.or(`name.ilike.%${term}%,tagline.ilike.%${term}%`);
+    }
     if (category_id) query = query.eq("category_id", category_id);
     if (featured !== undefined) query = query.eq("is_featured", featured);
     if (popular !== undefined) query = query.eq("is_popular", popular);

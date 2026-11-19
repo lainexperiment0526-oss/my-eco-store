@@ -210,7 +210,8 @@ export default function SubmitApp() {
 
   const uploadFile = async (file: File, folder: string): Promise<string> => {
     const fileExt = file.name.split('.').pop();
-    const fileName = `${folder}/${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`;
+    const { data: { user: uploader } } = await supabase.auth.getUser();
+    const fileName = `${uploader?.id}/${folder}/${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`;
     const { error } = await supabase.storage.from('app-assets').upload(fileName, file);
     if (error) throw error;
     const { data: { publicUrl } } = supabase.storage.from('app-assets').getPublicUrl(fileName);
@@ -493,13 +494,7 @@ export default function SubmitApp() {
         { type: 'app_listing', draft_id: draftId }
       );
 
-      // Payment completed - update draft and submit
-      if (draftId) {
-        await supabase
-          .from('app_drafts')
-          .update({ payment_status: 'paid' })
-          .eq('id', draftId);
-      }
+      // Payment verified - the server has marked the draft as paid
 
       await submitApp();
     } catch (error: any) {

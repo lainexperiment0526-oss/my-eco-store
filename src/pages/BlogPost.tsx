@@ -1,3 +1,4 @@
+import DOMPurify from 'dompurify';
 import { useParams, Link } from 'react-router-dom';
 import { Header } from '@/components/Header';
 import { useBlogPost } from '@/hooks/useBlog';
@@ -119,7 +120,7 @@ export default function BlogPost() {
             prose-headings:text-foreground prose-p:text-foreground/90
             prose-a:text-primary prose-strong:text-foreground
             prose-img:rounded-xl prose-img:w-full"
-          dangerouslySetInnerHTML={{ __html: post.content }}
+          dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(post.content) }}
         />
 
         {post.app && (

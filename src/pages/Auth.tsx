@@ -14,7 +14,7 @@ export default function Auth() {
   const navigate = useNavigate();
   const location = useLocation();
   const redirectTo = (location.state as { from?: string } | null)?.from || '/';
-  const { user, signIn, signUp, loading } = useAuth();
+  const { user, signIn, loading } = useAuth();
   const { authenticateWithPi, piLoading, showPiAd } = usePiNetwork();
   const [inPiBrowser, setInPiBrowser] = useState(false);
   const [authenticating, setAuthenticating] = useState(false);
@@ -29,42 +29,12 @@ export default function Auth() {
     }
   }, [user, loading, authenticating, navigate, redirectTo]);
 
-  const getStablePiPassword = (piUid: string) => `openapp_pi_auth_${piUid}`;
-  const getLegacyPiPassword = (accessToken: string, piUid: string) => `${accessToken.slice(0, 20)}${piUid}`;
-  const isAlreadyRegisteredError = (error: Error | null) => {
-    if (!error?.message) return false;
-    const message = error.message.toLowerCase();
-    return message.includes('already registered') || message.includes('already been registered');
-  };
-  const isEmailNotConfirmedError = (error: Error | null) => {
-    if (!error?.message) return false;
-    return error.message.toLowerCase().includes('email not confirmed');
-  };
-
-  const ensurePiAccountServerSide = async (piUid: string, username: string) => {
-    try {
-      const { data, error } = await supabase.functions.invoke('pi-auth', {
-        body: { piUid, username },
-      });
-
-      if (error) {
-        console.warn('pi-auth function invoke failed:', error.message);
-        return null;
-      }
-
-      if (!data?.email || !data?.password) {
-        console.warn('pi-auth function returned incomplete data');
-        return null;
-      }
-
-      return {
-        email: data.email as string,
-        password: data.password as string,
-      };
-    } catch (err) {
-      console.warn('pi-auth function unavailable, using client fallback:', err);
-      return null;
-    }
+  const ensurePiAccountServerSide = async (accessToken: string) => {
+    const { data, error } = await supabase.functions.invoke('pi-auth', {
+      body: { accessToken },
+    });
+    if (error || !data?.email || !data?.password) return null;
+    return { email: data.email as string, password: data.password as string };
   };
 
   const handlePiAuth = async () => {
@@ -74,46 +44,15 @@ export default function Auth() {
     // Authenticate first (Pi requires the user gesture to reach authenticate directly)
     const piUser = await authenticateWithPi();
     if (piUser) {
-      const ensured = await ensurePiAccountServerSide(piUser.uid, piUser.username);
-      const piEmail = ensured?.email ?? `${piUser.uid}@pi.user`;
-      const stablePassword = ensured?.password ?? getStablePiPassword(piUser.uid);
-      const legacyPassword = getLegacyPiPassword(piUser.accessToken, piUser.uid);
-
-      // First try stable credentials so returning users can log in consistently.
-      let { error: signInError } = await signIn(piEmail, stablePassword);
-
-      // Backward compatibility for accounts created with the older token-derived password.
-      if (signInError) {
-        const { error: legacySignInError } = await signIn(piEmail, legacyPassword);
-        if (!legacySignInError) {
-          const { error: updatePasswordError } = await supabase.auth.updateUser({ password: stablePassword });
-          if (updatePasswordError) {
-            console.warn('Pi password migration failed:', updatePasswordError.message);
-          }
-          signInError = null;
-        }
+      const ensured = await ensurePiAccountServerSide(piUser.accessToken);
+      if (!ensured) {
+        toast.error('Failed to authenticate with Pi Network');
+        return;
       }
-
-      // If no existing account works, create one with stable credentials.
+      const { error: signInError } = await signIn(ensured.email, ensured.password);
       if (signInError) {
-        const { error: signUpError } = await signUp(piEmail, stablePassword);
-        if (signUpError && !isAlreadyRegisteredError(signUpError)) {
-          console.error('Pi sign-up failed:', signUpError.message);
-          toast.error('Failed to authenticate with Pi Network');
-          return;
-        }
-
-        // Account might already exist; retry sign-in with stable password once.
-        const { error: retrySignInError } = await signIn(piEmail, stablePassword);
-        if (retrySignInError) {
-          if (isEmailNotConfirmedError(retrySignInError)) {
-            toast.error('Pi account exists but is not confirmed. Deploy the pi-auth edge function and try again.');
-            return;
-          }
-          console.error('Pi retry sign-in failed:', retrySignInError.message);
-          toast.error('Failed to authenticate with Pi Network');
-          return;
-        }
+        toast.error('Failed to authenticate with Pi Network');
+        return;
       }
 
       // Mark profile as OpenApp user in the background (non-blocking)
