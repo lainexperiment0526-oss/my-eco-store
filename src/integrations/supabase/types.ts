@@ -209,6 +209,32 @@ export type Database = {
           },
         ]
       }
+      app_access_urls: {
+        Row: {
+          app_id: string
+          updated_at: string
+          url: string
+        }
+        Insert: {
+          app_id: string
+          updated_at?: string
+          url: string
+        }
+        Update: {
+          app_id?: string
+          updated_at?: string
+          url?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "app_access_urls_app_id_fkey"
+            columns: ["app_id"]
+            isOneToOne: true
+            referencedRelation: "apps"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       app_ads: {
         Row: {
           app_id: string
@@ -1366,6 +1392,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      get_app_access_url: { Args: { _app_id: string }; Returns: string }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]

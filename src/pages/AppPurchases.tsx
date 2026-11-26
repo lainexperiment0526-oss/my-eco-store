@@ -65,8 +65,9 @@ export default function AppPurchases() {
     });
   }, [purchases]);
 
-  const handleOpenApp = (websiteUrl: string) => {
-    const url = normalizeUrl(websiteUrl);
+  const handleOpenApp = async (appId: string) => {
+    const { data } = await supabase.rpc('get_app_access_url', { _app_id: appId });
+    const url = normalizeUrl((data as string | null) || '');
     if (!url) {
       toast.error('No app link available');
       return;
@@ -178,8 +179,8 @@ export default function AppPurchases() {
                         Renew
                       </Button>
                     )}
-                    {item.app?.website_url && (!item.expired || item.purchase_type === 'onetime') && (
-                      <Button size="sm" variant="outline" onClick={() => handleOpenApp(item.app!.website_url)}>
+                    {item.app && (!item.expired || item.purchase_type === 'onetime') && (
+                      <Button size="sm" variant="outline" onClick={() => handleOpenApp(item.app!.id)}>
                         Open App
                       </Button>
                     )}

@@ -66,8 +66,10 @@ export default function AppDetail() {
   }, [queryClient]);
 
   const handleOpenApp = useCallback(async (url: string, appId: string) => {
-    const normalizedUrl = normalizeExternalUrl(url);
-    if (!normalizedUrl) {
+    const isPaidApp = app?.pricing_model === 'paid' && (app?.price_amount ?? 0) > 0;
+    // Paid app links are hidden; they are fetched from the server after entitlement is confirmed.
+    const normalizedUrl = isPaidApp ? '' : normalizeExternalUrl(url);
+    if (!isPaidApp && !normalizedUrl) {
       toast.error('No app link available');
       return;
     }
@@ -202,7 +204,7 @@ export default function AppDetail() {
     }
   }, [app, user, proofPrompt, proofTxid, queryClient]);
 
-  const handleOpenAfterAd = useCallback(() => {
+  const handleOpenAfterAd = useCallback(async () => {
     const next = pendingOpen;
     setShowOpenAd(false);
     setPendingOpen(null);
@@ -213,8 +215,17 @@ export default function AppDetail() {
     if (user?.id) {
       recordDownload(next.appId, user.id).catch(() => {});
     }
+    let target = next.url;
+    if (!target) {
+      const { data } = await supabase.rpc('get_app_access_url', { _app_id: next.appId });
+      target = normalizeExternalUrl((data as string | null) || '') || '';
+    }
     setTimeout(() => setIsOpening(false), 1500);
-    openExternalTopLevel(next.url);
+    if (!target) {
+      toast.error('Access not confirmed yet. Please try again shortly.');
+      return;
+    }
+    openExternalTopLevel(target);
   }, [pendingOpen, recordDownload, user?.id]);
 
   const handleShare = async () => {

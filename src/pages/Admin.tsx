@@ -181,6 +181,12 @@ export default function Admin() {
 
   const openEditDialog = (app: App & { category?: Category; screenshots?: Screenshot[] }) => {
     setEditingApp(app);
+    if (!app.website_url) {
+      // Paid app links are stored privately; load the real link for the owner/admin.
+      supabase.rpc('get_app_access_url', { _app_id: app.id }).then(({ data }) => {
+        if (data) setFormData((f: any) => ({ ...f, website_url: data as string }));
+      });
+    }
     setFormData({
       name: app.name,
       tagline: app.tagline || '',
