@@ -61,32 +61,6 @@
         "outputSchema": null
       },
       {
-        "name": "get_app",
-        "title": "Get app details",
-        "description": "Fetch full details for a single approved app in the OpenApp directory by its UUID.",
-        "annotations": {
-          "readOnlyHint": true,
-          "idempotentHint": true,
-          "openWorldHint": false
-        },
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string",
-              "format": "uuid",
-              "description": "App UUID."
-            }
-          },
-          "required": [
-            "id"
-          ],
-          "additionalProperties": false,
-          "$schema": "http://json-schema.org/draft-07/schema#"
-        },
-        "outputSchema": null
-      },
-      {
         "name": "list_categories",
         "title": "List categories",
         "description": "List all app categories in the OpenApp directory.",
@@ -99,34 +73,6 @@
           "$schema": "https://json-schema.org/draft/2020-12/schema",
           "type": "object",
           "properties": {}
-        },
-        "outputSchema": null
-      },
-      {
-        "name": "list_blog_posts",
-        "title": "List blog posts",
-        "description": "List published blog posts from the OpenApp blog.",
-        "annotations": {
-          "readOnlyHint": true,
-          "idempotentHint": true,
-          "openWorldHint": false
-        },
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "search": {
-              "type": "string",
-              "description": "Case-insensitive text to match in title."
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 50,
-              "default": 20
-            }
-          },
-          "additionalProperties": false,
-          "$schema": "http://json-schema.org/draft-07/schema#"
         },
         "outputSchema": null
       }

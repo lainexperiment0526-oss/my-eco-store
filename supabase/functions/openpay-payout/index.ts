@@ -65,17 +65,14 @@ Deno.serve(async (req) => {
     if (wrErr || !wr) throw new Error("Withdrawal not found");
     if (wr.status !== "pending") throw new Error(`Already ${wr.status}`);
 
-    // Resolve OpenPay username
-    let username = wr.openpay_username as string | null;
-    if (!username) {
-      const { data: prof } = await supabase
-        .from("profiles")
-        .select("openpay_username")
-        .eq("id", wr.developer_id)
-        .maybeSingle();
-      username = prof?.openpay_username || null;
-    }
-    if (!username) throw new Error("Developer has no OpenPay @username on file");
+    // Resolve payout destination only from the developer's verified OpenPay connection
+    const { data: conn } = await supabase
+      .from("openpay_connections")
+      .select("username")
+      .eq("user_id", wr.developer_id)
+      .maybeSingle();
+    const username = (conn?.username as string | null) || null;
+    if (!username) throw new Error("Developer has no verified OpenPay connection");
 
     // Send via OpenPay partner transfer API
     const res = await fetch(`${OPENPAY_BASE}/transfers`, {

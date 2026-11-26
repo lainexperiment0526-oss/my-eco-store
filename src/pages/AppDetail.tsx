@@ -247,10 +247,10 @@ export default function AppDetail() {
 
   // Record app view on every visit
   useEffect(() => {
-    if (id) {
+    if (id && user?.id) {
       supabase
         .from('app_views')
-        .insert({ app_id: id, user_id: user?.id || null })
+        .insert({ app_id: id, user_id: user.id })
         .then(() => {
           queryClient.invalidateQueries({ queryKey: ['app', id] });
         });
